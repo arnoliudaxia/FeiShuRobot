@@ -85,29 +85,170 @@ def do_p2_im_message_receive_v1(data: P2ImMessageReceiveV1) -> None:
         user_message = json.loads(data.event.message.content)["text"]
         # 调用 LLM 获取回复
         llm_response = get_llm_response(user_message)
-        # 从结构化响应中提取 response 字段
+        # 从结构化响应中提取字段
         response_text = llm_response.get("response", "无法获取回复")
+        is_success = llm_response.get("isSuccess", False)
+        isReasonable = llm_response.get("isReasonable", False)
         
-        # 构建包含 @用户 的 post 消息
-        post_content = {
-            "zh_cn": {
-                "title": "采购审查结果",
-                "content": [
-                    [
-                        {
-                            "tag": "at",
-                            "user_id": user_id
+        # 根据 isSuccess 决定显示哪个按钮
+        if is_success and isReasonable:
+            button_column = {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                    {
+                        "tag": "button",
+                        "text": {
+                            "tag": "plain_text",
+                            "content": "审批通过"
                         },
-                        {
-                            "tag": "text",
-                            "text": f"\n{response_text}"
+                        "type": "primary_filled",
+                        "width": "fill",
+                        "behaviors": [
+                            {
+                                "type": "callback",
+                                "value": {
+                                    "action": "approve"
+                                }
+                            }
+                        ],
+                        "margin": "4px 0px 4px 0px"
+                    }
+                ],
+                "vertical_spacing": "8px",
+                "horizontal_align": "left",
+                "vertical_align": "top"
+            }
+        else:
+            button_column = {
+                "tag": "column",
+                "width": "auto",
+                "elements": [
+                    {
+                        "tag": "button",
+                        "text": {
+                            "tag": "plain_text",
+                            "content": "审批不通过"
+                        },
+                        "type": "danger_filled",
+                        "width": "fill",
+                        "behaviors": [
+                            {
+                                "type": "callback",
+                                "value": {
+                                    "action": "reject"
+                                }
+                            }
+                        ],
+                        "margin": "4px 0px 4px 0px"
+                    }
+                ],
+                "vertical_spacing": "8px",
+                "horizontal_align": "left",
+                "vertical_align": "top"
+            }
+        
+        # 构建交互式卡片消息
+        card_content = {
+            "schema": "2.0",
+            "config": {
+                "update_multi": True,
+                "style": {
+                    "text_size": {
+                        "normal_v2": {
+                            "default": "normal",
+                            "pc": "normal",
+                            "mobile": "heading"
                         }
-                    ]
+                    }
+                }
+            },
+            "body": {
+                "direction": "vertical",
+                "elements": [
+                    {
+                        "tag": "column_set",
+                        "flex_mode": "stretch",
+                        "horizontal_align": "left",
+                        "columns": [
+                            {
+                                "tag": "column",
+                                "width": "weighted",
+                                "background_style": "grey-50",
+                                "elements": [
+                                    {
+                                        "tag": "markdown",
+                                        "content": "**申请人信息**"
+                                    },
+                                    {
+                                        "tag": "markdown",
+                                        "content": f"<person id='{user_id}' show_name=true show_avatar=true style='normal'></person>"
+                                    }
+                                ],
+                                "padding": "12px 12px 12px 12px",
+                                "vertical_spacing": "4px",
+                                "horizontal_align": "left",
+                                "vertical_align": "top",
+                                "weight": 1
+                            }
+                        ],
+                        "margin": "0px 0px 0px 0px"
+                    },
+                    {
+                        "tag": "column_set",
+                        "flex_mode": "stretch",
+                        "horizontal_align": "left",
+                        "columns": [
+                            {
+                                "tag": "column",
+                                "width": "weighted",
+                                "background_style": "grey-50",
+                                "elements": [
+                                    {
+                                        "tag": "markdown",
+                                        "content": "**采购需求详情**"
+                                    },
+                                    {
+                                        "tag": "markdown",
+                                        "content": f"{response_text}",
+                                        "text_align": "left",
+                                        "text_size": "normal_v2"
+                                    }
+                                ],
+                                "padding": "12px 12px 12px 12px",
+                                "vertical_spacing": "4px",
+                                "horizontal_align": "left",
+                                "vertical_align": "top",
+                                "weight": 1
+                            }
+                        ],
+                        "margin": "0px 0px 0px 0px"
+                    },
+                    {
+                        "tag": "column_set",
+                        "flex_mode": "stretch",
+                        "horizontal_spacing": "8px",
+                        "horizontal_align": "left",
+                        "columns": [button_column],
+                        "margin": "0px 0px 0px 0px"
+                    }
                 ]
+            },
+            "header": {
+                "title": {
+                    "tag": "plain_text",
+                    "content": "采购申请评估意见"
+                },
+                "subtitle": {
+                    "tag": "plain_text",
+                    "content": ""
+                },
+                "template": "blue",
+                "padding": "12px 12px 12px 12px"
             }
         }
-        content = json.dumps(post_content)
-        msg_type = "post"
+        content = json.dumps(card_content)
+        msg_type = "interactive"
     else:
         content = json.dumps({
             "text": "解析消息失败，请发送文本消息\nparse message failed, please send text message"

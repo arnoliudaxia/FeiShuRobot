@@ -4,7 +4,11 @@ import json
 from openai import OpenAI
 from pydantic import BaseModel
 import os
+from dotenv import load_dotenv
 
+# 加载 .env 文件中的环境变量
+load_dotenv()
+system_prompt="你是InterStudio社团的仓库管理员和采购预审员。InterStudio是一个创意设计的社团，拥有电子焊接，机械加工，激光雕刻，激光切割，3D打印等设备。你需要审查社员的采购需求。首先判断用户采购的合理性，如果明显成本过大或者有其他更好的替代方案，请提醒用户。然后检查购买记录，如果在近期采购过需要提醒用户。对于社团来说合理的日用品开销都应该通过。最后没有什么问题的话，通过用户的采购需求。"
 
 # 定义采购审查响应的 Pydantic 模型
 class PurchaseReviewResponse(BaseModel):
@@ -21,9 +25,17 @@ openai_client = OpenAI(
     base_url="https://cfcus02.opapi.win/v1"
 )
 
+# 从环境变量获取配置
+APP_ID = os.getenv("APP_ID")
+APP_SECRET = os.getenv("APP_SECRET")
+BASE_DOMAIN = os.getenv("BASE_DOMAIN", "https://open.feishu.cn")
+
+# 管理员 ID
+ADMIN_ID = "ou_d2e869eec1f0de0019a335437ceaf8b9"
+
 # 创建 LarkClient 对象，用于请求OpenAPI
 # Create LarkClient object for requesting OpenAPI
-client = lark.Client.builder().app_id(lark.APP_ID).app_secret(lark.APP_SECRET).build()
+client = lark.Client.builder().app_id(APP_ID).app_secret(APP_SECRET).domain(BASE_DOMAIN).build()
 
 
 # 通过本地文件记录的方式获取仓库购买记录
@@ -42,7 +54,7 @@ def get_llm_response(user_message: str) -> dict:
         response = openai_client.chat.completions.parse(
             model="gpt-4o-mini",
             messages=[
-                {"role": "system", "content": "你是InterStudio社团的仓库管理员和采购预审员。InterStudio是一个创意设计的社团，拥有电子焊接，机械加工，激光雕刻，激光切割，3D打印等设备。你需要审查社员的采购需求。首先判断用户采购的合理性，如果明显成本过大或者有其他更好的替代方案，请提醒用户。然后检查购买记录，如果在近期采购过需要提醒用户。最后没有什么问题的话，通过用户的采购需求。"},
+                {"role": "system", "content": system_prompt},
                 {"role": "system", "content": f"仓库购买记录如下：{get_purchase_records()}"},
                 {"role": "user", "content": user_message}
             ],
@@ -297,6 +309,51 @@ def do_p2_im_message_receive_v1(data: P2ImMessageReceiveV1) -> None:
             raise Exception(
                 f"client.im.v1.message.reply failed, code: {response.code}, msg: {response.msg}, log_id: {response.get_log_id()}"
             )
+    
+    # 如果审批通过且消息类型是文本，发送消息 @ 管理员
+    if data.event.message.message_type == "text" and 'is_success' in locals() and is_success:
+        admin_notification_content = {
+            "text": f"<at user_id=\"{ADMIN_ID}\"></at>"
+        }
+        admin_notification = json.dumps(admin_notification_content)
+        
+        # 发送通知消息给管理员
+        if data.event.message.chat_type == "p2p":
+            admin_request = (
+                CreateMessageRequest.builder()
+                .receive_id_type("chat_id")
+                .request_body(
+                    CreateMessageRequestBody.builder()
+                    .receive_id(data.event.message.chat_id)
+                    .msg_type("text")
+                    .content(admin_notification)
+                    .build()
+                )
+                .build()
+            )
+        else:
+            admin_request = (
+                ReplyMessageRequest.builder()
+                .message_id(data.event.message.message_id)
+                .request_body(
+                    ReplyMessageRequestBody.builder()
+                    .content(admin_notification)
+                    .msg_type("text")
+                    .build()
+                )
+                .build()
+            )
+        
+        try:
+            if data.event.message.chat_type == "p2p":
+                admin_response = client.im.v1.message.create(admin_request)
+            else:
+                admin_response = client.im.v1.message.reply(admin_request)
+                
+            if not admin_response.success():
+                print(f"发送管理员通知失败: {admin_response.code}, {admin_response.msg}")
+        except Exception as e:
+            print(f"发送管理员通知异常: {e}")
 
 
 # 处理机器人被添加到群组事件
@@ -356,8 +413,8 @@ event_handler = (
 # 创建 LarkWSClient 对象，用于使用长连接接收事件
 # Create LarkWSClient object for receiving events using long connection
 wsClient = lark.ws.Client(
-    lark.APP_ID,
-    lark.APP_SECRET,
+    APP_ID,
+    APP_SECRET,
     event_handler=event_handler,
     log_level=lark.LogLevel.DEBUG,
 )

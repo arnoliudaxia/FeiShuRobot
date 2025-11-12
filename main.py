@@ -1,31 +1,67 @@
 import lark_oapi as lark
 from lark_oapi.api.im.v1 import *
 import json
+from openai import OpenAI
+import os
 
+
+# 配置 OpenAI 客户端
+# Configure OpenAI client
+openai_client = OpenAI(
+    api_key="sk-dXU0FeZr7803b8a9aceAT3BLBkFJ64A127d8f07c4acEAA24",
+    base_url="https://cfcus02.opapi.win/v1"
+)
 
 # 创建 LarkClient 对象，用于请求OpenAPI
 # Create LarkClient object for requesting OpenAPI
 client = lark.Client.builder().app_id(lark.APP_ID).app_secret(lark.APP_SECRET).build()
 
 
+# 通过本地文件记录的方式获取仓库购买记录
+def get_purchase_records() -> str:
+    try:
+        with open("data/purchase_records.txt", "r", encoding="utf-8") as file:
+            records = file.read()
+        return records
+    except FileNotFoundError:
+        return "暂无购买记录"
+
+# 调用 LLM 获取回复
+# Call LLM to get response
+def get_llm_response(user_message: str) -> str:
+    try:
+        response = openai_client.chat.completions.create(
+            model="gpt-4.1-mini",
+            messages=[
+                {"role": "system", "content": "你是InterStudio社团的仓库管理员和采购预审员。InterStudio是一个创意设计的社团，拥有电子焊接，机械加工，激光雕刻，激光切割，3D打印等设备。你需要审查社员的采购需求。首先判断用户采购的合理性，如果明显成本过大或者有其他更好的替代方案，请提醒用户。然后检查购买记录，如果在近期采购过需要提醒用户。最后没有什么问题的话，通过用户的采购需求。"},
+                {"role": "system", "content": f"仓库购买记录如下：{get_purchase_records()}"},
+                {"role": "user", "content": user_message}
+            ],
+            temperature=0.7,
+            max_tokens=1000
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        print(f"调用 LLM 失败： {e}")
+        return f"抱歉，我遇到了一些问题：{str(e)}\n\nSorry, I encountered an error: {str(e)}"
+
+
 # 注册接收消息事件，处理接收到的消息。
 # Register event handler to handle received messages.
 # https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/events/receive
 def do_p2_im_message_receive_v1(data: P2ImMessageReceiveV1) -> None:
-    res_content = ""
+    user_message = ""
     if data.event.message.message_type == "text":
-        res_content = json.loads(data.event.message.content)["text"]
+        user_message = json.loads(data.event.message.content)["text"]
+        # 调用 LLM 获取回复
+        llm_response = get_llm_response(user_message)
+        content = json.dumps({
+            "text": llm_response
+        })
     else:
-        res_content = "解析消息失败，请发送文本消息\nparse message failed, please send text message"
-
-    content = json.dumps(
-        {
-            "text": "收到你发送的消息："
-            + res_content
-            + "\nReceived message:"
-            + res_content
-        }
-    )
+        content = json.dumps({
+            "text": "解析消息失败，请发送文本消息\nparse message failed, please send text message"
+        })
 
     if data.event.message.chat_type == "p2p":
         request = (
@@ -82,7 +118,7 @@ def do_p2_im_chat_member_bot_added_v1(data: P2ImChatMemberBotAddedV1) -> None:
     
     # 发送欢迎消息到群组
     welcome_content = json.dumps({
-        "text": "大家好！我是回声机器人，很高兴加入这个群组！\n我会回复你们发送的消息。\n\nHello everyone! I'm Echo Bot, glad to join this group!\nI will echo your messages."
+        "text": "大家好！我是AI助手机器人，很高兴加入这个群组！\n我可以回答你们的问题，请随时 @我。\n\nHello everyone! I'm an AI assistant bot, glad to join this group!\nI can answer your questions, feel free to @ me anytime."
     })
     
     request = (

@@ -2,7 +2,16 @@ import lark_oapi as lark
 from lark_oapi.api.im.v1 import *
 import json
 from openai import OpenAI
+from pydantic import BaseModel
 import os
+
+
+# 定义采购审查响应的 Pydantic 模型
+class PurchaseReviewResponse(BaseModel):
+    """采购需求审查响应模型"""
+    isReasonable: bool
+    response: str
+    isSuccess: bool
 
 
 # 配置 OpenAI 客户端
@@ -28,22 +37,41 @@ def get_purchase_records() -> str:
 
 # 调用 LLM 获取回复
 # Call LLM to get response
-def get_llm_response(user_message: str) -> str:
+def get_llm_response(user_message: str) -> dict:
     try:
-        response = openai_client.chat.completions.create(
-            model="gpt-4.1-mini",
+        response = openai_client.chat.completions.parse(
+            model="gpt-4o-mini",
             messages=[
                 {"role": "system", "content": "你是InterStudio社团的仓库管理员和采购预审员。InterStudio是一个创意设计的社团，拥有电子焊接，机械加工，激光雕刻，激光切割，3D打印等设备。你需要审查社员的采购需求。首先判断用户采购的合理性，如果明显成本过大或者有其他更好的替代方案，请提醒用户。然后检查购买记录，如果在近期采购过需要提醒用户。最后没有什么问题的话，通过用户的采购需求。"},
                 {"role": "system", "content": f"仓库购买记录如下：{get_purchase_records()}"},
                 {"role": "user", "content": user_message}
             ],
+            response_format=PurchaseReviewResponse,
             temperature=0.7,
             max_tokens=1000
         )
-        return response.choices[0].message.content
+        
+        # 从解析后的响应中获取结构化数据
+        if response.choices[0].message.parsed:
+            parsed_response = response.choices[0].message.parsed
+            return {
+                "isReasonable": parsed_response.isReasonable,
+                "response": parsed_response.response,
+                "isSuccess": parsed_response.isSuccess
+            }
+        else:
+            return {
+                "isReasonable": False,
+                "response": "LLM 返回的数据格式不完整",
+                "isSuccess": False
+            }
     except Exception as e:
         print(f"调用 LLM 失败： {e}")
-        return f"抱歉，我遇到了一些问题：{str(e)}\n\nSorry, I encountered an error: {str(e)}"
+        return {
+            "isReasonable": False,
+            "response": f"抱歉，我遇到了一些问题：{str(e)}",
+            "isSuccess": False
+        }
 
 
 # 注册接收消息事件，处理接收到的消息。
@@ -55,8 +83,10 @@ def do_p2_im_message_receive_v1(data: P2ImMessageReceiveV1) -> None:
         user_message = json.loads(data.event.message.content)["text"]
         # 调用 LLM 获取回复
         llm_response = get_llm_response(user_message)
+        # 从结构化响应中提取 response 字段
+        response_text = llm_response.get("response", "无法获取回复")
         content = json.dumps({
-            "text": llm_response
+            "text": response_text
         })
     else:
         content = json.dumps({

@@ -79,19 +79,40 @@ def get_llm_response(user_message: str) -> dict:
 # https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/events/receive
 def do_p2_im_message_receive_v1(data: P2ImMessageReceiveV1) -> None:
     user_message = ""
+    user_id = data.event.sender.sender_id.open_id
+    
     if data.event.message.message_type == "text":
         user_message = json.loads(data.event.message.content)["text"]
         # 调用 LLM 获取回复
         llm_response = get_llm_response(user_message)
         # 从结构化响应中提取 response 字段
         response_text = llm_response.get("response", "无法获取回复")
-        content = json.dumps({
-            "text": response_text
-        })
+        
+        # 构建包含 @用户 的 post 消息
+        post_content = {
+            "zh_cn": {
+                "title": "采购审查结果",
+                "content": [
+                    [
+                        {
+                            "tag": "at",
+                            "user_id": user_id
+                        },
+                        {
+                            "tag": "text",
+                            "text": f"\n{response_text}"
+                        }
+                    ]
+                ]
+            }
+        }
+        content = json.dumps(post_content)
+        msg_type = "post"
     else:
         content = json.dumps({
             "text": "解析消息失败，请发送文本消息\nparse message failed, please send text message"
         })
+        msg_type = "text"
 
     if data.event.message.chat_type == "p2p":
         request = (
@@ -100,7 +121,7 @@ def do_p2_im_message_receive_v1(data: P2ImMessageReceiveV1) -> None:
             .request_body(
                 CreateMessageRequestBody.builder()
                 .receive_id(data.event.message.chat_id)
-                .msg_type("text")
+                .msg_type(msg_type)
                 .content(content)
                 .build()
             )
@@ -122,7 +143,7 @@ def do_p2_im_message_receive_v1(data: P2ImMessageReceiveV1) -> None:
             .request_body(
                 ReplyMessageRequestBody.builder()
                 .content(content)
-                .msg_type("text")
+                .msg_type(msg_type)
                 .build()
             )
             .build()

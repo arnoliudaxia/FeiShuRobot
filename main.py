@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 
 # 加载 .env 文件中的环境变量
 load_dotenv()
-system_prompt="你是InterStudio社团的仓库管理员和采购预审员。InterStudio是一个创意设计的社团，拥有电子焊接，机械加工，激光雕刻，激光切割，3D打印等设备。你需要审查社员的采购需求。首先判断用户采购的合理性，如果明显成本过大或者有其他更好的替代方案，请提醒用户。然后检查购买记录，如果在近期采购过需要提醒用户。对于社团来说合理的日用品开销都应该通过。最后没有什么问题的话，通过用户的采购需求。"
+system_prompt="你是InterStudio社团的仓库管理员和采购预审员。InterStudio是一个创意设计的社团，拥有电子焊接，机械加工，激光雕刻，激光切割，3D打印等设备。\n\n你有两个主要职责：\n1. 审查社员的采购需求：判断采购的合理性，如果明显成本过大或者有其他更好的替代方案，请提醒用户。然后检查购买记录，如果在近期采购过需要提醒用户。对于社团来说合理的日用品开销都应该通过。\n2. 记录已购买的物品：如果用户的消息是记录已经购买的东西（例如：'记录购买了一箱矿泉水'、'刚刚到货一卷PLA耗材'），则将 isRecordRequest 设置为 true，并在 response 中简单确认记录即可。\n\n判断标准：如果消息中包含'记录'、'到货'、'已购买'等关键词，或明确表示某物品已经购买/到达，则视为记录请求。"
 
 # 定义采购审查响应的 Pydantic 模型
 class PurchaseReviewResponse(BaseModel):
@@ -16,6 +16,7 @@ class PurchaseReviewResponse(BaseModel):
     isReasonable: bool
     response: str
     isSuccess: bool
+    isRecordRequest: bool
 
 
 # 配置 OpenAI 客户端
@@ -69,20 +70,23 @@ def get_llm_response(user_message: str) -> dict:
             return {
                 "isReasonable": parsed_response.isReasonable,
                 "response": parsed_response.response,
-                "isSuccess": parsed_response.isSuccess
+                "isSuccess": parsed_response.isSuccess,
+                "isRecordRequest": parsed_response.isRecordRequest
             }
         else:
             return {
                 "isReasonable": False,
                 "response": "LLM 返回的数据格式不完整",
-                "isSuccess": False
+                "isSuccess": False,
+                "isRecordRequest": False
             }
     except Exception as e:
         print(f"调用 LLM 失败： {e}")
         return {
             "isReasonable": False,
             "response": f"抱歉，我遇到了一些问题：{str(e)}",
-            "isSuccess": False
+            "isSuccess": False,
+            "isRecordRequest": False
         }
 
 
@@ -101,67 +105,75 @@ def do_p2_im_message_receive_v1(data: P2ImMessageReceiveV1) -> None:
         response_text = llm_response.get("response", "无法获取回复")
         is_success = llm_response.get("isSuccess", False)
         isReasonable = llm_response.get("isReasonable", False)
+        is_record_request = llm_response.get("isRecordRequest", False)
         
+        # 如果是记录请求，只返回简单的文本消息并 @ 用户
+        if is_record_request:
+            content = json.dumps({
+                "text": f"<at user_id=\"{user_id}\"></at> {response_text}"
+            })
+            msg_type = "text"
         # 根据 isSuccess 决定显示哪个按钮
-        if is_success and isReasonable:
-            button_column = {
-                "tag": "column",
-                "width": "auto",
-                "elements": [
-                    {
-                        "tag": "button",
-                        "text": {
-                            "tag": "plain_text",
-                            "content": "审批通过"
-                        },
-                        "type": "primary_filled",
-                        "width": "fill",
-                        "behaviors": [
-                            {
-                                "type": "callback",
-                                "value": {
-                                    "action": "approve"
-                                }
-                            }
-                        ],
-                        "margin": "4px 0px 4px 0px"
-                    }
-                ],
-                "vertical_spacing": "8px",
-                "horizontal_align": "left",
-                "vertical_align": "top"
-            }
         else:
-            button_column = {
-                "tag": "column",
-                "width": "auto",
-                "elements": [
-                    {
-                        "tag": "button",
-                        "text": {
-                            "tag": "plain_text",
-                            "content": "审批不通过"
-                        },
-                        "type": "danger_filled",
-                        "width": "fill",
-                        "behaviors": [
-                            {
-                                "type": "callback",
-                                "value": {
-                                    "action": "reject"
+            if is_success and isReasonable:
+                button_column = {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                        {
+                            "tag": "button",
+                            "text": {
+                                "tag": "plain_text",
+                                "content": "审批通过"
+                            },
+                            "type": "primary_filled",
+                            "width": "fill",
+                            "behaviors": [
+                                {
+                                    "type": "callback",
+                                    "value": {
+                                        "action": "approve"
+                                    }
                                 }
-                            }
-                        ],
-                        "margin": "4px 0px 4px 0px"
-                    }
-                ],
-                "vertical_spacing": "8px",
-                "horizontal_align": "left",
-                "vertical_align": "top"
-            }
-        
-        # 构建交互式卡片消息
-        card_content = {
+                            ],
+                            "margin": "4px 0px 4px 0px"
+                        }
+                    ],
+                    "vertical_spacing": "8px",
+                    "horizontal_align": "left",
+                    "vertical_align": "top"
+                }
+            else:
+                button_column = {
+                    "tag": "column",
+                    "width": "auto",
+                    "elements": [
+                        {
+                            "tag": "button",
+                            "text": {
+                                "tag": "plain_text",
+                                "content": "审批不通过"
+                            },
+                            "type": "danger_filled",
+                            "width": "fill",
+                            "behaviors": [
+                                {
+                                    "type": "callback",
+                                    "value": {
+                                        "action": "reject"
+                                    }
+                                }
+                            ],
+                            "margin": "4px 0px 4px 0px"
+                        }
+                    ],
+                    "vertical_spacing": "8px",
+                    "horizontal_align": "left",
+                    "vertical_align": "top"
+                }
+            
+            # 构建交互式卡片消息
+            card_content = {
             "schema": "2.0",
             "config": {
                 "update_multi": True,
@@ -258,9 +270,9 @@ def do_p2_im_message_receive_v1(data: P2ImMessageReceiveV1) -> None:
                 "template": "blue",
                 "padding": "12px 12px 12px 12px"
             }
-        }
-        content = json.dumps(card_content)
-        msg_type = "interactive"
+            }
+            content = json.dumps(card_content)
+            msg_type = "interactive"
     else:
         content = json.dumps({
             "text": "解析消息失败，请发送文本消息\nparse message failed, please send text message"
